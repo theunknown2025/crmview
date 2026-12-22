@@ -1,0 +1,8 @@
+{
+  "name": "beatriz-pocketbase-setup",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "pocketbase": "^0.29.0"
+  }
+}

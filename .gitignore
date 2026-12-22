@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+pb_data/
+*.exe
+.DS_Store
+frontend/dist/
+pocketbase/pb_data/
+pocketbase/CHANGELOG.md
+pocketbase/LICENSE.md
+_tmp_*
