@@ -54,6 +54,9 @@ type ResultColumnKey =
   | 'source'
   | 'inscription'
 
+type ExportDbColumnKey = ResultColumnKey | 'resultat'
+type ExportSource = 'verify' | 'saved'
+
 const RESULT_COLUMNS: { key: ResultColumnKey; label: string; steps: VerifyStep[] }[] = [
   { key: 'ice', label: 'ICE', steps: [1, 2, 3] },
   { key: 'nom', label: 'Nom', steps: [1, 2, 3] },
@@ -262,6 +265,10 @@ export function VerificateurPage() {
   const [visibleSavedExcelColumns, setVisibleSavedExcelColumns] = useState<string[]>([])
   const [visibleSavedResultColumns, setVisibleSavedResultColumns] = useState<ResultColumnKey[]>(DEFAULT_RESULT_COLUMNS)
   const [openColumnPicker, setOpenColumnPicker] = useState<string | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [exportSource, setExportSource] = useState<ExportSource>('verify')
+  const [exportExcelColumns, setExportExcelColumns] = useState<string[]>([])
+  const [exportDbColumns, setExportDbColumns] = useState<ExportDbColumnKey[]>([])
   const validateSelectAllRef = useRef<HTMLInputElement | null>(null)
 
   const iceEntries = useMemo(() => {
@@ -573,51 +580,110 @@ export function VerificateurPage() {
     })
   }
 
-  function exportCurrentResults() {
-    const exportRows = filteredResults.map((row) => ({
-      ICE: row.ice,
-      Nom: row.nom,
-      Status: row.status,
-      Province: row.province,
-      Tribunal: row.tribunal,
-      Activité: row.activite,
-      'Forme Juridique': row.forme,
-      'Source de validation': row.source,
-      'Status Inscription': inscriptionLabel(inscriptions[row.ice]),
-      Résultat: row.found ? 'Trouvé' : row.message || 'Non trouvé',
-    }))
-    const sheet = XLSX.utils.json_to_sheet(exportRows)
-    const workbook = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(workbook, sheet, 'Verification ICE')
-    XLSX.writeFile(workbook, `verification-ice-${Date.now()}.xlsx`)
+  function listExportDbColumns(): { key: ExportDbColumnKey; label: string }[] {
+    return [...RESULT_COLUMNS, { key: 'resultat', label: 'Résultat' }]
   }
 
-  function exportSavedRows() {
-    const exportRows = filteredSavedRows.map((row) => {
-      const excel = parseExcelData(row.excel_data)
-      const excelPart: Record<string, string> = {}
-      for (const column of savedExcelColumns) {
-        excelPart[column] = excel[column] || ''
-      }
-      return {
-        ...excelPart,
-        ICE: row.ice,
-        Nom: row.nom || '',
-        Status: row.status || '',
-        Province: row.province || '',
-        Tribunal: row.tribunal || '',
-        Activité: row.activite || '',
-        'Forme Juridique': row.forme_juridique || '',
-        'Source de validation': row.source ? sourceLabel(row.source) : '',
-        'Status Inscription': inscriptionLabel(row.status_inscription),
-        Résultat: row.found ? 'Trouvé' : 'Non trouvé',
-      }
-    })
-    const sheet = XLSX.utils.json_to_sheet(exportRows)
+  function openExportModal(source: ExportSource) {
+    const excel = source === 'saved' ? savedExcelColumns : columns
+    setExportSource(source)
+    setExportExcelColumns(excel)
+    setExportDbColumns(listExportDbColumns().map((column) => column.key))
+    setExportOpen(true)
+  }
+
+  function toggleExportExcelColumn(column: string) {
+    setExportExcelColumns((prev) =>
+      prev.includes(column) ? prev.filter((item) => item !== column) : [...prev, column],
+    )
+  }
+
+  function toggleExportDbColumn(column: ExportDbColumnKey) {
+    setExportDbColumns((prev) =>
+      prev.includes(column) ? prev.filter((item) => item !== column) : [...prev, column],
+    )
+  }
+
+  function verifyExportDbValue(row: ReturnType<typeof displayRow>, column: ExportDbColumnKey) {
+    if (column === 'ice') return row.ice
+    if (column === 'nom') return row.nom
+    if (column === 'status') return row.status || row.message
+    if (column === 'province') return row.province
+    if (column === 'tribunal') return row.tribunal
+    if (column === 'activite') return row.activite
+    if (column === 'forme') return row.forme
+    if (column === 'source') return row.source
+    if (column === 'inscription') return inscriptionLabel(inscriptions[row.ice])
+    return row.found ? 'Trouvé' : row.message || 'Non trouvé'
+  }
+
+  function savedExportDbValue(row: VerifiedIceRow, column: ExportDbColumnKey) {
+    if (column === 'ice') return row.ice
+    if (column === 'nom') return row.nom || ''
+    if (column === 'status') return row.status || (!row.found ? NOT_FOUND_LABEL : '')
+    if (column === 'province') return row.province || ''
+    if (column === 'tribunal') return row.tribunal || ''
+    if (column === 'activite') return row.activite || ''
+    if (column === 'forme') return row.forme_juridique || ''
+    if (column === 'source') return row.source ? sourceLabel(row.source) : ''
+    if (column === 'inscription') return inscriptionLabel(row.status_inscription)
+    return row.found ? 'Trouvé' : 'Non trouvé'
+  }
+
+  function confirmExport() {
+    const excelAvailable = exportSource === 'saved' ? savedExcelColumns : columns
+    const selectedExcel = excelAvailable.filter((column) => exportExcelColumns.includes(column))
+    const dbAvailable = listExportDbColumns()
+    const selectedDb = dbAvailable.filter((column) => exportDbColumns.includes(column.key))
+    if (selectedExcel.length + selectedDb.length === 0) return
+
+    const headers = [...selectedExcel, ...selectedDb.map((column) => column.label)]
+    const groupHeaders = [
+      ...selectedExcel.map((_, index) => (index === 0 ? 'EXCEL' : '')),
+      ...selectedDb.map((_, index) => (index === 0 ? 'Database' : '')),
+    ]
+
+    const dataRows =
+      exportSource === 'saved'
+        ? filteredSavedRows.map((row) => {
+            const excel = parseExcelData(row.excel_data)
+            return [
+              ...selectedExcel.map((column) => excel[column] || ''),
+              ...selectedDb.map((column) => savedExportDbValue(row, column.key)),
+            ]
+          })
+        : filteredResults.map((row) => [
+            ...selectedExcel.map((column) => excelValue(row.rowIndex, column)),
+            ...selectedDb.map((column) => verifyExportDbValue(row, column.key)),
+          ])
+
+    const sheet = XLSX.utils.aoa_to_sheet([groupHeaders, headers, ...dataRows])
+    const merges: { s: { r: number; c: number }; e: { r: number; c: number } }[] = []
+    if (selectedExcel.length > 0) {
+      merges.push({
+        s: { r: 0, c: 0 },
+        e: { r: 0, c: selectedExcel.length - 1 },
+      })
+    }
+    if (selectedDb.length > 0) {
+      merges.push({
+        s: { r: 0, c: selectedExcel.length },
+        e: { r: 0, c: selectedExcel.length + selectedDb.length - 1 },
+      })
+    }
+    sheet['!merges'] = merges
     const workbook = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(workbook, sheet, 'Donnees verifiees')
-    const slug = selectedList?.name?.replace(/[^\w\-]+/g, '_') || 'liste'
+    XLSX.utils.book_append_sheet(
+      workbook,
+      sheet,
+      exportSource === 'saved' ? 'Donnees verifiees' : 'Verification ICE',
+    )
+    const slug =
+      exportSource === 'saved'
+        ? selectedList?.name?.replace(/[^\w\-]+/g, '_') || 'liste'
+        : 'verification-ice'
     XLSX.writeFile(workbook, `${slug}-${Date.now()}.xlsx`)
+    setExportOpen(false)
   }
 
   function openSaveCreate() {
@@ -1353,7 +1419,7 @@ export function VerificateurPage() {
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm"
-                            onClick={exportCurrentResults}
+                            onClick={() => openExportModal('verify')}
                             disabled={running}
                           >
                             Exporter
@@ -1407,6 +1473,14 @@ export function VerificateurPage() {
                 </div>
                 <div className="verificateur-actions">
                   <ColumnPicker id="validate-results" />
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => openExportModal('verify')}
+                    disabled={running}
+                  >
+                    Exporter
+                  </button>
                   <span className="muted">
                     {results.length - pendingValidationCount} / {results.length} traitée
                     {results.length > 1 ? 's' : ''}
@@ -1447,7 +1521,7 @@ export function VerificateurPage() {
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
-                    onClick={exportCurrentResults}
+                    onClick={() => openExportModal('verify')}
                   >
                     Exporter
                   </button>
@@ -1601,7 +1675,7 @@ export function VerificateurPage() {
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
-                    onClick={exportSavedRows}
+                    onClick={() => openExportModal('saved')}
                     disabled={savedRows.length === 0}
                   >
                     Exporter
@@ -1803,6 +1877,110 @@ export function VerificateurPage() {
           )}
         </section>
       )}
+
+      {exportOpen ? (
+        <Modal title="Exporter vers Excel" onClose={() => setExportOpen(false)} wide>
+          <div className="verificateur-export-modal">
+            <p className="muted">
+              Choisissez les colonnes Excel et les colonnes de la base à inclure dans le fichier.
+              {exportSource === 'saved'
+                ? ` ${filteredSavedRows.length} ligne${filteredSavedRows.length > 1 ? 's' : ''} filtrée${
+                    filteredSavedRows.length > 1 ? 's' : ''
+                  } ${filteredSavedRows.length > 1 ? 'seront exportées' : 'sera exportée'}.`
+                : ` ${filteredResults.length} ligne${filteredResults.length > 1 ? 's' : ''} filtrée${
+                    filteredResults.length > 1 ? 's' : ''
+                  } ${filteredResults.length > 1 ? 'seront exportées' : 'sera exportée'}.`}
+            </p>
+            <div className="verificateur-export-toolbar">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setExportExcelColumns(exportSource === 'saved' ? savedExcelColumns : columns)
+                  setExportDbColumns(listExportDbColumns().map((column) => column.key))
+                }}
+              >
+                Tout sélectionner
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setExportExcelColumns([])
+                  setExportDbColumns([])
+                }}
+              >
+                Tout désélectionner
+              </button>
+            </div>
+            {(exportSource === 'saved' ? savedExcelColumns : columns).length > 0 ? (
+              <div>
+                <div className="verificateur-column-group">
+                  <ExcelDocIcon />
+                  <strong>Colonnes Excel</strong>
+                </div>
+                <div className="column-picker-grid">
+                  {(exportSource === 'saved' ? savedExcelColumns : columns).map((column) => {
+                    const checked = exportExcelColumns.includes(column)
+                    return (
+                      <label
+                        key={`export-excel-${column}`}
+                        className={`column-picker-option${checked ? ' is-checked' : ''}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleExportExcelColumn(column)}
+                        />
+                        <ExcelDocIcon />
+                        <span>{column}</span>
+                      </label>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : (
+              <p className="muted">Aucune colonne Excel d’origine n’est disponible pour cet export.</p>
+            )}
+            <div>
+              <div className="verificateur-column-group">
+                <strong>Colonnes base de données</strong>
+              </div>
+              <div className="column-picker-grid">
+                {listExportDbColumns().map((column) => {
+                  const checked = exportDbColumns.includes(column.key)
+                  return (
+                    <label
+                      key={`export-db-${column.key}`}
+                      className={`column-picker-option${checked ? ' is-checked' : ''}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleExportDbColumn(column.key)}
+                      />
+                      <span>{column.label}</span>
+                    </label>
+                  )
+                })}
+              </div>
+            </div>
+            <div className="verificateur-actions">
+              <button
+                type="button"
+                className="btn btn-accent"
+                onClick={confirmExport}
+                disabled={exportExcelColumns.length + exportDbColumns.length === 0}
+              >
+                Exporter
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={() => setExportOpen(false)}>
+                Annuler
+              </button>
+            </div>
+          </div>
+        </Modal>
+      ) : null}
 
       {saveOpen ? (
         <Modal
