@@ -55,6 +55,48 @@ Variable d’environnement : `frontend/.env`
 VITE_POCKETBASE_URL=http://127.0.0.1:8090
 ```
 
+## Déploiement Render
+
+Deux services sont nécessaires :
+
+1. **PocketBase** : Web Service Docker, instance payante + disque persistant
+2. **Frontend** : Static Site
+
+Les fichiers `pocketbase/Dockerfile` et `render.yaml` décrivent ce déploiement.
+
+### Option A — Blueprint
+
+1. Poussez le dépôt sur GitHub.
+2. Dans Render : **New +** → **Blueprint**.
+3. Sélectionnez le dépôt `crmview`.
+4. Validez les deux services. PocketBase utilise le plan `0.5c-512mb` et un disque monté sur `/pb/pb_data`.
+5. Après le premier démarrage, ouvrez `https://VOTRE-SERVICE-POCKETBASE.onrender.com/_/` et créez le superuser.
+6. Les migrations dans `pb_migrations/` s’appliquent automatiquement au démarrage.
+7. Créez ensuite un utilisateur applicatif `role=admin` dans l’Admin UI.
+
+### Option B — création manuelle
+
+**PocketBase**
+
+- Language : `Docker`
+- Root Directory : `pocketbase`
+- Dockerfile Path : `./Dockerfile`
+- Instance : `$7 / month`
+- Persistent Disk : mount path `/pb/pb_data`, taille `1` GB
+- Health Check Path : `/api/health`
+- Laissez Docker Command vide
+
+**Frontend**
+
+- Type : Static Site
+- Root Directory : `frontend`
+- Build Command : `npm ci && npm run build`
+- Publish Directory : `dist`
+- Variable : `VITE_POCKETBASE_URL=https://VOTRE-SERVICE-POCKETBASE.onrender.com`
+- Rewrite : `/*` → `/index.html`
+
+Le disque persistant est obligatoire. Sans lui, la base SQLite et les fichiers uploadés sont perdus à chaque redéploiement.
+
 ## Rôles
 
 | Rôle | Capacités |

@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: beatriz-pocketbase
+    runtime: docker
+    plan: 0.5c-512mb
+    region: frankfurt
+    rootDir: pocketbase
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    disk:
+      name: pb-data
+      mountPath: /pb/pb_data
+      sizeGB: 1
+
+  - type: web
+    name: beatriz
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_POCKETBASE_URL
+        fromService:
+          name: beatriz-pocketbase
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
