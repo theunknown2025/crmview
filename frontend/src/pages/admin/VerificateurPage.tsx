@@ -7,6 +7,7 @@ import {
   extractIceList,
   normalizeIceValue,
   parseExcelSheetPreview,
+  parsePastedIceList,
 } from '@/lib/excel'
 import { verifyIceList, type IceVerifyResult } from '@/lib/iceVerify'
 import {
@@ -42,6 +43,8 @@ const SOURCE_LABELS: Record<string, string> = {
 const ALL = '__all__'
 const NOT_FOUND = '__not_found__'
 const NOT_FOUND_LABEL = 'Non trouvé'
+const MANUAL_ICE_COLUMN = 'ICE'
+const PASTE_SOURCE_NAME = 'ICE collés'
 
 type ResultColumnKey =
   | 'ice'
@@ -224,6 +227,8 @@ export function VerificateurPage() {
   const [step, setStep] = useState<VerifyStep>(1)
 
   const [fileName, setFileName] = useState('')
+  const [inputSource, setInputSource] = useState<'excel' | 'paste' | ''>('')
+  const [pasteText, setPasteText] = useState('')
   const [readProgress, setReadProgress] = useState<number | null>(null)
   const [columns, setColumns] = useState<string[]>([])
   const [rows, setRows] = useState<Record<string, string>[]>([])
@@ -275,6 +280,8 @@ export function VerificateurPage() {
     if (!iceColumn || rows.length === 0) return []
     return extractIceList(rows, iceColumn)
   }, [iceColumn, rows])
+
+  const pastedIceEntries = useMemo(() => parsePastedIceList(pasteText), [pasteText])
 
   const displayResults = useMemo(() => results.map(displayRow), [results])
 
@@ -452,6 +459,8 @@ export function VerificateurPage() {
     setFilterForme(ALL)
     setFilterInscription(ALL)
     setFileName(file.name)
+    setInputSource('excel')
+    setPasteText('')
     setReadProgress(0)
     try {
       const preview = await parseExcelSheetPreview(file, setReadProgress)
@@ -467,10 +476,42 @@ export function VerificateurPage() {
       setRows([])
       setIceColumn('')
       setVisibleExcelColumns([])
+      setInputSource('')
       setError(err instanceof Error ? err.message : 'Lecture Excel impossible')
     } finally {
       setReadProgress(null)
     }
+  }
+
+  function resetVerifySession() {
+    setError('')
+    setSuccess('')
+    setResults([])
+    setInscriptions({})
+    setSelectedValidateIces([])
+    setStep(1)
+    setProgress(null)
+    setFilterTribunal(ALL)
+    setFilterStatus(ALL)
+    setFilterSource(ALL)
+    setFilterForme(ALL)
+    setFilterInscription(ALL)
+  }
+
+  function applyPastedIces(text = pasteText) {
+    const parsed = parsePastedIceList(text)
+    if (parsed.length === 0) {
+      setError('Aucun ICE détecté dans le texte collé.')
+      return
+    }
+    resetVerifySession()
+    setPasteText(text)
+    setInputSource('paste')
+    setFileName(PASTE_SOURCE_NAME)
+    setColumns([MANUAL_ICE_COLUMN])
+    setRows(parsed.map((entry) => ({ [MANUAL_ICE_COLUMN]: entry.raw })))
+    setIceColumn(MANUAL_ICE_COLUMN)
+    setVisibleExcelColumns([MANUAL_ICE_COLUMN])
   }
 
   async function runVerification() {
@@ -688,7 +729,7 @@ export function VerificateurPage() {
 
   function openSaveCreate() {
     setSaveMode('create')
-    setSaveName(fileName ? fileName.replace(/\.(xlsx|xls)$/i, '') : '')
+    setSaveName(fileName ? fileName.replace(/\.(xlsx|xls)$/i, '') : inputSource === 'paste' ? PASTE_SOURCE_NAME : '')
     setSaveDescription('')
     setSaveTargetId('')
     setSaveOpen(true)
@@ -1331,15 +1372,56 @@ export function VerificateurPage() {
                 <div className="panel-head">
                   <div>
                     <h2>Vérification</h2>
-                    <p>Importez un Excel, choisissez la colonne ICE, puis lancez la vérification.</p>
+                    <p>Importez un Excel ou collez plusieurs ICE d’un coup, puis lancez la vérification.</p>
                   </div>
                 </div>
                 <ExcelDropzone
                   onFile={onFile}
-                  fileName={fileName}
+                  fileName={inputSource === 'excel' ? fileName : ''}
                   hint="Glissez un fichier .xlsx / .xls contenant au moins une colonne ICE"
                   progress={readProgress}
                 />
+                <div className="verificateur-paste">
+                  <p className="verificateur-or">ou</p>
+                  <div className="field">
+                    <label htmlFor="ice-paste">Coller une liste d’ICE</label>
+                    <textarea
+                      id="ice-paste"
+                      value={pasteText}
+                      onChange={(e) => setPasteText(e.target.value)}
+                      onPaste={(e) => {
+                        const text = e.clipboardData.getData('text')
+                        if (!text.trim()) return
+                        e.preventDefault()
+                        applyPastedIces(text)
+                      }}
+                      placeholder={'Un ICE par ligne, ou séparés par virgule / espace\n001122334455667\n001122334455668'}
+                      disabled={running}
+                    />
+                    <p className="field-hint">
+                      Collez une colonne Excel, une liste, ou plusieurs ICE séparés. Les ICE sont chargés
+                      automatiquement au collage.
+                      {pastedIceEntries.length > 0
+                        ? ` ${pastedIceEntries.length} ICE détecté${pastedIceEntries.length > 1 ? 's' : ''}.`
+                        : ''}
+                    </p>
+                  </div>
+                  <div className="verificateur-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() => applyPastedIces()}
+                      disabled={running || pastedIceEntries.length === 0}
+                    >
+                      Charger les ICE collés
+                    </button>
+                    {inputSource === 'paste' ? (
+                      <span className="muted">
+                        {iceEntries.length} ICE prêt{iceEntries.length > 1 ? 's' : ''} à vérifier
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
               </section>
 
               {columns.length > 0 ? (
@@ -1399,7 +1481,13 @@ export function VerificateurPage() {
                 <section className="panel">
                   <div className="panel-head">
                     <div>
-                      <h2>{results.length > 0 ? 'Résultats de vérification' : 'Aperçu Excel'}</h2>
+                      <h2>
+                        {results.length > 0
+                          ? 'Résultats de vérification'
+                          : inputSource === 'paste'
+                            ? 'Aperçu des ICE collés'
+                            : 'Aperçu Excel'}
+                      </h2>
                       <p>
                         {results.length > 0
                           ? `${stats.found} trouvé${stats.found > 1 ? 's' : ''} · ${stats.missing} non trouvé${

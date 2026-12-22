@@ -149,6 +149,54 @@ export function normalizeIceValue(value: string): string {
   return String(value || '').replace(/\D/g, '')
 }
 
+function pushPastedIceToken(
+  token: string,
+  out: { ice: string; raw: string }[],
+  seen: Set<string>,
+) {
+  const raw = token.trim()
+  if (!raw) return
+  if (raw.toLowerCase() === 'ice') return
+
+  const ice = normalizeIceValue(raw)
+  if (ice.length === 15) {
+    if (seen.has(ice)) return
+    seen.add(ice)
+    out.push({ ice, raw })
+    return
+  }
+
+  if (ice.length > 15 && ice.length % 15 === 0) {
+    for (let index = 0; index < ice.length; index += 15) {
+      const chunk = ice.slice(index, index + 15)
+      if (seen.has(chunk)) continue
+      seen.add(chunk)
+      out.push({ ice: chunk, raw: chunk })
+    }
+    return
+  }
+
+  if (/\s/.test(raw)) {
+    for (const part of raw.split(/\s+/)) pushPastedIceToken(part, out, seen)
+    return
+  }
+
+  if (!ice || seen.has(ice)) return
+  seen.add(ice)
+  out.push({ ice, raw })
+}
+
+export function parsePastedIceList(text: string): { ice: string; raw: string }[] {
+  const out: { ice: string; raw: string }[] = []
+  const seen = new Set<string>()
+  for (const line of String(text || '').split(/\r?\n/)) {
+    for (const token of line.split(/[,;|\t]+/)) {
+      pushPastedIceToken(token, out, seen)
+    }
+  }
+  return out
+}
+
 export function extractIceList(
   rows: Record<string, string>[],
   iceColumn: string,

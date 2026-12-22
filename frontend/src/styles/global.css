@@ -2905,6 +2905,27 @@ table.matrix .sticky-col.col-id {
   align-items: end;
 }
 
+.verificateur-paste {
+  margin-top: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.verificateur-or {
+  margin: 0;
+  text-align: center;
+  color: var(--ink-muted);
+  font-size: 0.82rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.verificateur-paste textarea {
+  min-height: 140px;
+  font-variant-numeric: tabular-nums;
+}
+
 .verificateur-actions {
   display: flex;
   align-items: center;
